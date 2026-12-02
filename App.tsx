@@ -35,6 +35,16 @@ const TELAS_ONBOARDING = [
 
 const CHANGELOG_APP = [
   {
+    data: '02/12/2026',
+    titulo: 'Balcão de Vendas igual à vitrine do cliente',
+    itens: [
+      'O Balcão agora mostra os produtos em grade, com foto, busca e filtro por categoria — do mesmo jeito que o cliente vê na vitrine',
+      'Ao tocar num produto abre a janela de escolha (variações, personalização e quantidade), e dá para adicionar vários produtos ao pedido',
+      'Em \"Ver pedido\" você ajusta as quantidades, escolhe o cliente, o prazo e as observações, e lança direto no Histórico como orçamento pendente',
+      'As opções escolhidas (ex: Frente e Verso, Kit 50) aparecem no Histórico e no PDF do orçamento'
+    ]
+  },
+  {
     data: '06/11/2026',
     titulo: 'Grupos de variação como alternativas no catálogo',
     itens: [
@@ -643,7 +653,12 @@ export default function App() {
   const [qtdCores, setQtdCores] = useState('4');
   const [paginasConjunto, setPaginasConjunto] = useState('1500');
 
-  const [carrinhoInterno, setCarrinhoInterno] = useState<{ [key: string]: number }>({});
+  // Balcão de vendas: funciona como a vitrine do cliente (escolhe produto > opções > quantidade) e lança o pedido no Histórico
+  const [carrinhoBalcao, setCarrinhoBalcao] = useState<any[]>([]);
+  const [buscaBalcao, setBuscaBalcao] = useState('');
+  const [categoriaBalcao, setCategoriaBalcao] = useState('Todos');
+  const [mostrarResumoBalcao, setMostrarResumoBalcao] = useState(false);
+  const [obsBalcao, setObsBalcao] = useState('');
   const [clienteBalcao, setClienteBalcao] = useState('');
   const [nomeKitBalcao, setNomeKitBalcao] = useState('');
   const [prazoBalcao, setPrazoBalcao] = useState('');
@@ -1371,7 +1386,7 @@ export default function App() {
     setQtdDetalhe(1);
   };
 
-  const confirmarAdicaoDetalhe = () => {
+  const confirmarAdicaoDetalhe = (destino: 'publico' | 'balcao' = 'publico') => {
     if (!produtoDetalheAberto) return;
     const grupos = produtoDetalheAberto.variacoes || [];
     if (produtoDetalheAberto.variacoesExclusivas && grupos.length > 0) {
@@ -1392,9 +1407,13 @@ export default function App() {
       }
     });
     if (personalizacaoTexto.trim()) partesDetalhe.push(`Personalização: ${personalizacaoTexto.trim()}`);
-    adicionarAoCarrinhoPublico(produtoDetalheAberto, precoUnit, partesDetalhe.join(' • '), qtdDetalhe);
+    if (destino === 'balcao') {
+      setCarrinhoBalcao(prev => [...prev, { itemId: `item_${Date.now()}`, produtoId: produtoDetalheAberto.id, nome: produtoDetalheAberto.nome, precoUnitario: precoUnit, detalhe: partesDetalhe.join(' • '), qtd: qtdDetalhe }]);
+    } else {
+      adicionarAoCarrinhoPublico(produtoDetalheAberto, precoUnit, partesDetalhe.join(' • '), qtdDetalhe);
+    }
     setProdutoDetalheAberto(null);
-    showToast("Adicionado ao carrinho! 🛍️");
+    showToast(destino === 'balcao' ? "Adicionado ao pedido! 🛍️" : "Adicionado ao carrinho! 🛍️");
   };
 
   const finalizarPedidoPublicoWhatsapp = () => {
@@ -1440,36 +1459,43 @@ export default function App() {
     setCarrinhoPublico([]);
   };
 
+  const totalBalcao = carrinhoBalcao.reduce((acc, i) => acc + Number(i.precoUnitario || 0) * Number(i.qtd || 0), 0);
+  const qtdItensBalcao = carrinhoBalcao.reduce((acc, i) => acc + Number(i.qtd || 0), 0);
+
+  const alterarQtdBalcao = (itemId: string, delta: number) => {
+    setCarrinhoBalcao(prev => prev.map(i => i.itemId === itemId ? { ...i, qtd: Math.max(1, Number(i.qtd || 1) + delta) } : i));
+  };
+  const removerDoBalcao = (itemId: string) => {
+    setCarrinhoBalcao(prev => prev.filter(i => i.itemId !== itemId));
+  };
+
   const lancarVendaBalcaoInterno = async () => {
     if (salvando.balcao) return;
-    const itensNoCarrinho = produtos.filter(p => carrinhoInterno[p.id] > 0);
-    if (itensNoCarrinho.length === 0) return showToast("Selecione ao menos 1 item com + e - no balcão!", 'erro');
+    if (carrinhoBalcao.length === 0) return showToast("Escolha ao menos 1 produto!", 'erro');
 
-    let stringNomeCombo = "";
-    let totalGeral = 0;
+    const linhasNome: string[] = [];
     const arrayItensSalvar: any[] = [];
 
-    itensNoCarrinho.forEach((p, idx) => {
-      const qtd = carrinhoInterno[p.id];
-      totalGeral += Number(p.precoVenda) * qtd;
-      stringNomeCombo += `${qtd}x ${p.nome}${idx < itensNoCarrinho.length - 1 ? '\n' : ''}`;
-
+    carrinhoBalcao.forEach(item => {
+      const prod = produtos.find(p => p.id === item.produtoId);
+      linhasNome.push(`${item.qtd}x ${item.nome}${item.detalhe ? ` (${item.detalhe})` : ''}`);
       arrayItensSalvar.push({
-        nome: p.nome,
-        qtd: qtd,
-        precoVenda: Number(p.precoVenda),
-        materiaisAssociados: p.materiaisAssociados || []
+        nome: item.nome,
+        detalhe: item.detalhe || '',
+        qtd: Number(item.qtd),
+        precoVenda: Number(item.precoUnitario),
+        materiaisAssociados: prod?.materiaisAssociados || []
       });
     });
 
-    const nomeFinalDoRegistro = nomeKitBalcao.trim() ? nomeKitBalcao.trim() : stringNomeCombo;
+    const nomeFinalDoRegistro = nomeKitBalcao.trim() ? nomeKitBalcao.trim() : linhasNome.join('\n');
     const prazoFinalVenda = prazoBalcao ? prazoBalcao : new Date().toISOString().split('T')[0];
 
     setSalvando(prev => ({ ...prev, balcao: true }));
     try {
       await addDoc(collection(db, "pedidos"), {
         nomeProd: nomeFinalDoRegistro,
-        preco: totalGeral.toFixed(2),
+        preco: totalBalcao.toFixed(2),
         clienteId: clienteBalcao,
         prazo: prazoFinalVenda,
         qtdPed: "1",
@@ -1479,8 +1505,8 @@ export default function App() {
         lucro: "0",
         desconto: "0",
         userId: user.uid,
-        precoManual: totalGeral.toFixed(2),
-        obsPedido: "",
+        precoManual: totalBalcao.toFixed(2),
+        obsPedido: obsBalcao.trim(),
         data: new Date().toLocaleDateString('pt-BR'),
         dataVenda: Timestamp.now(),
         status: 'Pendente',
@@ -1488,14 +1514,16 @@ export default function App() {
         modoCalculo: 'peca'
       });
 
-      setCarrinhoInterno({});
+      setCarrinhoBalcao([]);
       setClienteBalcao('');
       setNomeKitBalcao('');
       setPrazoBalcao('');
-      showToast("Combo lançado com sucesso no Histórico! 🚀");
+      setObsBalcao('');
+      setMostrarResumoBalcao(false);
+      showToast("Pedido lançado no Histórico! 🚀");
       setActiveTab('pedidos');
     } catch {
-      showToast("Erro ao lançar venda no balcão.", 'erro');
+      showToast("Erro ao lançar o pedido.", 'erro');
     } finally {
       setSalvando(prev => ({ ...prev, balcao: false }));
     }
@@ -2030,6 +2058,21 @@ export default function App() {
       m.nome?.toLowerCase().includes(pesquisaMatsCalculadora.toLowerCase())
     );
   }, [materiais, pesquisaMatsCalculadora]);
+
+  const categoriasDoBalcao = useMemo(() => {
+    const set = new Set<string>();
+    produtos.forEach(p => (p.categorias || []).forEach((c: string) => set.add(c)));
+    return Array.from(set);
+  }, [produtos]);
+
+  const produtosBalcaoFiltrados = useMemo(() => {
+    const norm = (t: any) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const termo = norm(buscaBalcao).trim();
+    return produtos.filter(p =>
+      (categoriaBalcao === 'Todos' || (p.categorias || []).includes(categoriaBalcao)) &&
+      (!termo || norm(p.nome).includes(termo))
+    );
+  }, [produtos, buscaBalcao, categoriaBalcao]);
 
   const produtosPublicosFiltrados = useMemo(() => {
     let lista = produtosPublicos;
@@ -2592,7 +2635,7 @@ export default function App() {
         const fimDaValidade = new Date(dataBaseValidade);
         fimDaValidade.setHours(23, 59, 59, 999);
         const itensResumo = (Array.isArray(p.itensCombo) && p.itensCombo.length > 0)
-          ? p.itensCombo.map((i: any) => ({ nome: String(i.nome || ''), qtd: Number(i.qtd || 1), unit: Number(i.precoVenda || 0) }))
+          ? p.itensCombo.map((i: any) => ({ nome: String(i.nome || '') + (i.detalhe ? ` — ${i.detalhe}` : ''), qtd: Number(i.qtd || 1), unit: Number(i.precoVenda || 0) }))
           : [{ nome: String(p.nomeProd || 'Produto'), qtd: Number(p.qtdPed || 1), unit: totalNum / (Number(p.qtdPed || 1) || 1) }];
         const aprovRef = doc(db, "aprovacoes", p.id);
         const aprovExistente = await getDoc(aprovRef);
@@ -2642,7 +2685,7 @@ export default function App() {
 
         return `
           <tr style="border-bottom: 1px solid #f1f5f9; font-size: 14px; page-break-inside: avoid; break-inside: avoid;">
-            <td style="padding: 15px 5px; font-weight: bold; color: #1e293b; text-align: left;">${item.nome}</td>
+            <td style="padding: 15px 5px; font-weight: bold; color: #1e293b; text-align: left;">${item.nome}${item.detalhe ? `<div style="font-size: 11px; font-weight: normal; color: #64748b; margin-top: 3px;">${item.detalhe}</div>` : ''}</td>
             <td style="padding: 15px 5px; text-align: center; color: #475569;">${qtd}</td>
             <td style="padding: 15px 5px; text-align: right; color: #475569;">R$ ${precoVenda.toFixed(2)}</td>
             <td style="padding: 15px 5px; text-align: right; font-weight: bold; color: #1e293b;">R$ ${subtotal.toFixed(2)}</td>
@@ -2781,6 +2824,100 @@ export default function App() {
       if (isRegistering) await createUserWithEmailAndPassword(auth, email, password);
       else await signInWithEmailAndPassword(auth, email, password);
     } catch (e) { alert("E-mail ou senha incorretos!"); }
+  };
+
+  // Janela de detalhes do produto (fotos, variações, personalização, quantidade) — usada na vitrine pública e no Balcão
+  const renderModalDetalheProduto = (destino: 'publico' | 'balcao') => {
+    if (!produtoDetalheAberto) return null;
+          const p = produtoDetalheAberto;
+          const imagens = (p.imagens && p.imagens.length > 0) ? p.imagens : (p.urlImagem ? [p.urlImagem] : []);
+          const exclusivas = !!p.variacoesExclusivas && (p.variacoes || []).length > 1;
+          let precoComVariacoes = Number(p.precoVenda || 0);
+          if (exclusivas) {
+            // Alternativas: vale só a opção escolhida (de um único grupo); sem escolha, mostra o menor preço possível
+            const grupoEscolhido = (p.variacoes || []).find((g: any) => !!variacoesEscolhidas[g.id]);
+            const opcaoEscolhida = grupoEscolhido ? grupoEscolhido.opcoes.find((o: any) => o.id === variacoesEscolhidas[grupoEscolhido.id]) : null;
+            precoComVariacoes = opcaoEscolhida ? Number(p.precoVenda || 0) + Number(opcaoEscolhida.precoAdicional || 0) : calcularPrecoMinimo(p);
+          } else {
+            (p.variacoes || []).forEach((g: any) => {
+              const opcaoId = variacoesEscolhidas[g.id];
+              const opcao = opcaoId ? g.opcoes.find((o: any) => o.id === opcaoId) : null;
+              if (opcao) {
+                precoComVariacoes += Number(opcao.precoAdicional || 0);
+              } else if (g.opcoes && g.opcoes.length > 0) {
+                // Ainda não escolheu essa variação — usa a opção mais barata como prévia, nunca 0 escondido
+                precoComVariacoes += Math.min(...g.opcoes.map((o: any) => Number(o.precoAdicional || 0)));
+              }
+            });
+          }
+          const todasVariacoesEscolhidas = exclusivas
+            ? (p.variacoes || []).some((g: any) => !!variacoesEscolhidas[g.id])
+            : (p.variacoes || []).every((g: any) => !!variacoesEscolhidas[g.id]);
+          return (
+            <div className="fixed inset-0 bg-black/50 z-[110] flex items-end sm:items-center justify-center" onClick={() => setProdutoDetalheAberto(null)}>
+              <div className="bg-white rounded-t-[35px] sm:rounded-[35px] w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                <div className="relative">
+                  <div className="w-full h-64 bg-slate-100 flex items-center justify-center overflow-hidden">
+                    {imagens.length > 0 ? <img src={imagens[imagemAtivaDetalhe]} className="w-full h-full object-cover" /> : <ImageIcon size={40} className="text-slate-300" />}
+                  </div>
+                  <button onClick={() => setProdutoDetalheAberto(null)} className="absolute top-3 right-3 bg-white/90 rounded-full p-2 shadow"><X size={18}/></button>
+                </div>
+                {imagens.length > 1 && (
+                  <div className="grid grid-cols-4 gap-2 p-3">
+                    {imagens.map((img: string, idx: number) => (
+                      <button key={idx} onClick={() => setImagemAtivaDetalhe(idx)} className={`aspect-square rounded-xl overflow-hidden border-2 ${imagemAtivaDetalhe === idx ? 'border-purple-600' : 'border-transparent'}`}>
+                        <img src={img} className="w-full h-full object-cover" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="p-5 space-y-4">
+                  <div>
+                    <h2 className="font-black text-slate-800 text-xl">{p.nome}</h2>
+                    <p className="text-purple-700 font-black text-2xl mt-1">{!todasVariacoesEscolhidas && (p.variacoes || []).length > 0 ? 'A partir de ' : ''}R$ {precoComVariacoes.toFixed(2)}</p>
+                  </div>
+
+                  {p.descricao && <p className="text-slate-500 text-sm leading-relaxed">{p.descricao}</p>}
+
+                  {exclusivas && <p className="text-[11px] font-bold text-slate-400 ml-1 -mb-2">Escolha uma das opções abaixo:</p>}
+                  {(p.variacoes || []).map((g: any) => (
+                    <div key={g.id}>
+                      <p className="text-[10px] font-black uppercase text-slate-400 ml-1 mb-2">{g.nome}</p>
+                      <div className="flex flex-wrap gap-2">
+                        {g.opcoes.map((o: any) => {
+                          const selecionado = variacoesEscolhidas[g.id] === o.id;
+                          return (
+                            <button key={o.id} onClick={() => setVariacoesEscolhidas(prev => exclusivas ? { [g.id]: o.id } : ({ ...prev, [g.id]: o.id }))} style={{ backgroundColor: selecionado ? themeColors.primary : undefined, borderColor: selecionado ? themeColors.primary : undefined }} className={`px-4 py-2.5 rounded-full text-xs font-bold border-2 ${selecionado ? 'text-white' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+                              {o.label}{Number(o.precoAdicional || 0) > 0 ? ` +R$ ${Number(o.precoAdicional).toFixed(2)}` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+
+                  {p.personalizavel && (
+                    <div>
+                      <p className="text-[10px] font-black uppercase text-slate-400 ml-1 mb-1">Personalize seu Pedido</p>
+                      <textarea placeholder={p.personalizacaoPlaceholder || 'Ex: nome, cor, tema...'} maxLength={300} className="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-medium border resize-none h-20" value={personalizacaoTexto} onChange={e => setPersonalizacaoTexto(e.target.value)} />
+                    </div>
+                  )}
+
+                  <div className="flex items-center gap-4">
+                    <div className="flex items-center gap-3 bg-slate-50 rounded-2xl px-3 py-2 border">
+                      <button onClick={() => setQtdDetalhe(q => Math.max(1, q - 1))} className="font-black text-slate-500 w-6">-</button>
+                      <span className="font-bold w-6 text-center">{qtdDetalhe}</span>
+                      <button onClick={() => setQtdDetalhe(q => q + 1)} className="font-black text-purple-600 w-6">+</button>
+                    </div>
+                    <button onClick={() => confirmarAdicaoDetalhe(destino)} style={{ backgroundColor: themeColors.primary }} className="flex-1 text-white font-black text-xs uppercase py-3.5 rounded-2xl active:scale-95 transition-all">
+                      {destino === 'balcao' ? 'Adicionar ao Pedido' : 'Adicionar ao Carrinho'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
   };
 
   if (loading) return <div className="min-h-screen bg-slate-50 flex items-center justify-center font-bold text-purple-700">Carregando o PrecificaJá... 🚀</div>;
@@ -3126,97 +3263,7 @@ export default function App() {
         </main>
 
         {/* Modal de detalhes do produto (fotos, variações, personalização) */}
-        {produtoDetalheAberto && (() => {
-          const p = produtoDetalheAberto;
-          const imagens = (p.imagens && p.imagens.length > 0) ? p.imagens : (p.urlImagem ? [p.urlImagem] : []);
-          const exclusivas = !!p.variacoesExclusivas && (p.variacoes || []).length > 1;
-          let precoComVariacoes = Number(p.precoVenda || 0);
-          if (exclusivas) {
-            // Alternativas: vale só a opção escolhida (de um único grupo); sem escolha, mostra o menor preço possível
-            const grupoEscolhido = (p.variacoes || []).find((g: any) => !!variacoesEscolhidas[g.id]);
-            const opcaoEscolhida = grupoEscolhido ? grupoEscolhido.opcoes.find((o: any) => o.id === variacoesEscolhidas[grupoEscolhido.id]) : null;
-            precoComVariacoes = opcaoEscolhida ? Number(p.precoVenda || 0) + Number(opcaoEscolhida.precoAdicional || 0) : calcularPrecoMinimo(p);
-          } else {
-            (p.variacoes || []).forEach((g: any) => {
-              const opcaoId = variacoesEscolhidas[g.id];
-              const opcao = opcaoId ? g.opcoes.find((o: any) => o.id === opcaoId) : null;
-              if (opcao) {
-                precoComVariacoes += Number(opcao.precoAdicional || 0);
-              } else if (g.opcoes && g.opcoes.length > 0) {
-                // Ainda não escolheu essa variação — usa a opção mais barata como prévia, nunca 0 escondido
-                precoComVariacoes += Math.min(...g.opcoes.map((o: any) => Number(o.precoAdicional || 0)));
-              }
-            });
-          }
-          const todasVariacoesEscolhidas = exclusivas
-            ? (p.variacoes || []).some((g: any) => !!variacoesEscolhidas[g.id])
-            : (p.variacoes || []).every((g: any) => !!variacoesEscolhidas[g.id]);
-          return (
-            <div className="fixed inset-0 bg-black/50 z-[110] flex items-end sm:items-center justify-center" onClick={() => setProdutoDetalheAberto(null)}>
-              <div className="bg-white rounded-t-[35px] sm:rounded-[35px] w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-                <div className="relative">
-                  <div className="w-full h-64 bg-slate-100 flex items-center justify-center overflow-hidden">
-                    {imagens.length > 0 ? <img src={imagens[imagemAtivaDetalhe]} className="w-full h-full object-cover" /> : <ImageIcon size={40} className="text-slate-300" />}
-                  </div>
-                  <button onClick={() => setProdutoDetalheAberto(null)} className="absolute top-3 right-3 bg-white/90 rounded-full p-2 shadow"><X size={18}/></button>
-                </div>
-                {imagens.length > 1 && (
-                  <div className="grid grid-cols-4 gap-2 p-3">
-                    {imagens.map((img: string, idx: number) => (
-                      <button key={idx} onClick={() => setImagemAtivaDetalhe(idx)} className={`aspect-square rounded-xl overflow-hidden border-2 ${imagemAtivaDetalhe === idx ? 'border-purple-600' : 'border-transparent'}`}>
-                        <img src={img} className="w-full h-full object-cover" />
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="p-5 space-y-4">
-                  <div>
-                    <h2 className="font-black text-slate-800 text-xl">{p.nome}</h2>
-                    <p className="text-purple-700 font-black text-2xl mt-1">{!todasVariacoesEscolhidas && (p.variacoes || []).length > 0 ? 'A partir de ' : ''}R$ {precoComVariacoes.toFixed(2)}</p>
-                  </div>
-
-                  {p.descricao && <p className="text-slate-500 text-sm leading-relaxed">{p.descricao}</p>}
-
-                  {exclusivas && <p className="text-[11px] font-bold text-slate-400 ml-1 -mb-2">Escolha uma das opções abaixo:</p>}
-                  {(p.variacoes || []).map((g: any) => (
-                    <div key={g.id}>
-                      <p className="text-[10px] font-black uppercase text-slate-400 ml-1 mb-2">{g.nome}</p>
-                      <div className="flex flex-wrap gap-2">
-                        {g.opcoes.map((o: any) => {
-                          const selecionado = variacoesEscolhidas[g.id] === o.id;
-                          return (
-                            <button key={o.id} onClick={() => setVariacoesEscolhidas(prev => exclusivas ? { [g.id]: o.id } : ({ ...prev, [g.id]: o.id }))} style={{ backgroundColor: selecionado ? themeColors.primary : undefined, borderColor: selecionado ? themeColors.primary : undefined }} className={`px-4 py-2.5 rounded-full text-xs font-bold border-2 ${selecionado ? 'text-white' : 'bg-slate-50 text-slate-600 border-slate-200'}`}>
-                              {o.label}{Number(o.precoAdicional || 0) > 0 ? ` +R$ ${Number(o.precoAdicional).toFixed(2)}` : ''}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-
-                  {p.personalizavel && (
-                    <div>
-                      <p className="text-[10px] font-black uppercase text-slate-400 ml-1 mb-1">Personalize seu Pedido</p>
-                      <textarea placeholder={p.personalizacaoPlaceholder || 'Ex: nome, cor, tema...'} maxLength={300} className="w-full p-4 bg-slate-50 rounded-2xl outline-none text-sm font-medium border resize-none h-20" value={personalizacaoTexto} onChange={e => setPersonalizacaoTexto(e.target.value)} />
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-4">
-                    <div className="flex items-center gap-3 bg-slate-50 rounded-2xl px-3 py-2 border">
-                      <button onClick={() => setQtdDetalhe(q => Math.max(1, q - 1))} className="font-black text-slate-500 w-6">-</button>
-                      <span className="font-bold w-6 text-center">{qtdDetalhe}</span>
-                      <button onClick={() => setQtdDetalhe(q => q + 1)} className="font-black text-purple-600 w-6">+</button>
-                    </div>
-                    <button onClick={confirmarAdicaoDetalhe} style={{ backgroundColor: themeColors.primary }} className="flex-1 text-white font-black text-xs uppercase py-3.5 rounded-2xl active:scale-95 transition-all">
-                      Adicionar ao Carrinho
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {renderModalDetalheProduto('publico')}
 
         {/* Checkout em etapas: Carrinho -> Seus Dados -> Pagamento -> WhatsApp */}
         {mostrarCheckoutPublico && (
@@ -5044,7 +5091,13 @@ export default function App() {
         )}
 
         {activeTab === 'balcao' && (
-          <div className="space-y-4 pt-2 w-full">
+          <div className="space-y-4 pt-2 w-full pb-24">
+            <details className="w-full group">
+              <summary className="cursor-pointer list-none flex items-center justify-between bg-white border rounded-2xl px-4 py-3 text-[11px] font-black uppercase text-slate-500 shadow-sm">
+                <span>🔗 Link da vitrine e WhatsApp de vendas</span>
+                <ChevronDown size={16} className="group-open:rotate-180 transition-transform" />
+              </summary>
+              <div className="mt-3">
             <div style={{ backgroundColor: themeColors.primary }} className="p-5 rounded-[35px] text-white shadow-md border border-purple-900 space-y-3.5 w-full">
               <div className="w-full">
                 <h3 className="text-xs font-black uppercase tracking-widest text-purple-200 flex items-center gap-1.5"><Share2 size={14}/> Link da Vitrine de Clientes</h3>
@@ -5074,67 +5127,153 @@ export default function App() {
                 </div>
               </div>
             </div>
-
-            <div className="bg-gradient-to-tr from-slate-900 to-purple-950 p-6 rounded-[35px] shadow-xl border border-slate-800 text-white w-full space-y-4">
-              <div>
-                <h2 style={{ color: themeColors.secondary }} className="font-black flex items-center gap-2 uppercase text-xs tracking-wider">
-                  <ShoppingCart size={16}/> Lançar Combo Rápido do Catálogo
-                </h2>
-                <p className="text-[11px] text-slate-400 mt-1">Dê um nome ao Kit, escolha o cliente, defina o prazo e as quantidades.</p>
               </div>
+            </details>
 
-              <div className="w-full">
-                <label className="text-[10px] font-bold text-slate-400 uppercase ml-1 block mb-1">Nome do Kit / Combo (Opcional)</label>
-                <input
-                  placeholder="Ex: Kit Dia dos Namorados, Kit Casal..."
-                  className="w-full p-3.5 bg-slate-800/80 rounded-xl text-xs font-bold text-white border border-slate-700 outline-none focus:border-purple-400"
-                  value={nomeKitBalcao}
-                  onChange={e => setNomeKitBalcao(e.target.value)}
-                />
-              </div>
-
-              <div className="w-full">
-                <label className="text-[10px] font-bold text-slate-400 uppercase ml-1 block mb-1">Cliente do Balcão</label>
-                <select className="w-full p-3.5 bg-slate-800/80 rounded-xl text-xs font-bold text-white border border-slate-700 outline-none focus:border-purple-400" value={clienteBalcao} onChange={e => setClienteBalcao(e.target.value)}>
-                  <option value="" className="text-slate-800">👤 Selecionar Cliente...</option>
-                  {clientes.map(c => <option key={c.id} value={c.id} className="text-slate-800">{c.nome}</option>)}
-                </select>
-              </div>
-
-              <div className="w-full">
-                <label style={{ color: themeColors.secondary }} className="text-[10px] font-bold uppercase ml-1 block mb-1">Prazo de Entrega do Combo</label>
-                <input
-                  type="date"
-                  className="w-full p-3.5 bg-slate-800/80 rounded-xl text-xs font-bold text-white border border-slate-700 outline-none focus:border-purple-400 block"
-                  value={prazoBalcao}
-                  onChange={e => setPrazoBalcao(e.target.value)}
-                />
-              </div>
-
-              <div className="bg-slate-800/40 border border-slate-800 p-3 rounded-2xl space-y-2 max-h-64 overflow-y-auto">
-                {produtos.map(p => {
-                  const qtdInterna = carrinhoInterno[p.id] || 0;
-                  return (
-                    <div key={p.id} className="flex justify-between items-center bg-slate-900/60 p-2.5 rounded-xl border border-slate-800/80">
-                      <span className="text-xs font-bold truncate max-w-[180px] text-slate-200">{p.nome}</span>
-                      <div className="flex items-center gap-2.5">
-                        <span className="text-[11px] font-black text-purple-300 mr-1">R$ {Number(p.precoVenda).toFixed(2)}</span>
-                        <button onClick={() => setCarrinhoInterno({...carrinhoInterno, [p.id]: Math.max(0, qtdInterna - 1)})} className="w-7 h-7 bg-slate-800 rounded-lg font-black text-slate-300">-</button>
-                        <span className="font-bold text-xs w-4 text-center">{qtdInterna}</span>
-                        <button onClick={() => setCarrinhoInterno({...carrinhoInterno, [p.id]: qtdInterna + 1})} style={{ backgroundColor: themeColors.primary }} className="w-7 h-7 rounded-lg font-black text-white">+</button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <button
-                disabled={!!salvando.balcao}
-                style={{ backgroundColor: themeColors.secondary, opacity: salvando.balcao ? 0.6 : 1 }}
-                onClick={lancarVendaBalcaoInterno} className="w-full hover:opacity-90 text-white p-4 rounded-xl text-xs font-black uppercase tracking-wider shadow-lg transition-transform active:scale-95">
-                {salvando.balcao ? 'Lançando...' : 'Lançar Combo no Histórico 🚀'}
-              </button>
+            <div>
+              <h2 style={{ color: themeColors.primary }} className="font-black flex items-center gap-2 uppercase text-xs tracking-widest"><ShoppingCart size={16}/> Balcão de Vendas</h2>
+              <p className="text-[11px] text-slate-400 mt-1">Escolha os produtos como o cliente faz na vitrine. Ao finalizar, o pedido vai direto para o Histórico.</p>
             </div>
+
+            <div className="relative w-full">
+              <Search size={18} className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Buscar produto..."
+                value={buscaBalcao}
+                onChange={e => setBuscaBalcao(e.target.value)}
+                className="w-full p-3.5 pl-11 bg-white rounded-2xl border border-slate-200 outline-none text-sm font-medium focus:border-purple-500 transition-colors shadow-sm"
+              />
+            </div>
+
+            {categoriasDoBalcao.length > 0 && (
+              <div className="flex gap-2 overflow-x-auto scrollbar-none pb-1">
+                {['Todos', ...categoriasDoBalcao].map(cat => (
+                  <button
+                    key={cat}
+                    onClick={() => setCategoriaBalcao(cat)}
+                    style={categoriaBalcao === cat ? { backgroundColor: themeColors.primary, color: '#fff', borderColor: themeColors.primary } : undefined}
+                    className="shrink-0 px-4 py-2 rounded-full text-[11px] font-black whitespace-nowrap border bg-white text-slate-500"
+                  >{cat}</button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              {produtosBalcaoFiltrados.map(p => {
+                const temImagem = p.urlImagem || (p.imagens && p.imagens[0]);
+                const temVariacoes = p.variacoes && p.variacoes.length > 0;
+                const precoExibicao = calcularPrecoMinimo(p);
+                const qtdNoPedido = carrinhoBalcao.filter(i => i.produtoId === p.id).reduce((acc, i) => acc + Number(i.qtd || 0), 0);
+                return (
+                  <div key={p.id} className="relative bg-white rounded-[26px] border shadow-sm overflow-hidden flex flex-col">
+                    {qtdNoPedido > 0 && (
+                      <span style={{ backgroundColor: themeColors.secondary }} className="absolute top-2 left-2 z-10 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow">{qtdNoPedido} no pedido</span>
+                    )}
+                    <div onClick={() => abrirDetalheProduto(p)} className="w-full aspect-square bg-slate-100 overflow-hidden flex items-center justify-center text-slate-300 cursor-pointer">
+                      {temImagem ? <img src={temImagem} alt={p.nome} className="w-full h-full object-cover" /> : <ImageIcon size={28} />}
+                    </div>
+                    <div className="p-3 flex flex-col flex-1">
+                      <p onClick={() => abrirDetalheProduto(p)} className="font-bold text-slate-800 text-xs leading-tight line-clamp-2 cursor-pointer min-h-[2rem]">{p.nome}</p>
+                      <p style={{ color: themeColors.primary }} className="font-black text-sm mt-1">
+                        {temVariacoes ? 'A partir de ' : ''}R$ {precoExibicao.toFixed(2)}
+                      </p>
+                      <button onClick={() => abrirDetalheProduto(p)} style={{ backgroundColor: themeColors.primary }} className="mt-2 py-2 rounded-xl text-[10px] font-black uppercase text-white active:scale-95 transition-all">
+                        {temVariacoes || p.personalizavel ? 'Escolher opções' : 'Adicionar'}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {produtosBalcaoFiltrados.length === 0 && (
+                <p className="col-span-full text-center font-bold text-xs text-slate-400 py-12">Nenhum produto encontrado. 🙌</p>
+              )}
+            </div>
+
+            {carrinhoBalcao.length > 0 && !mostrarResumoBalcao && (
+              <div className="fixed bottom-24 lg:bottom-6 left-0 right-0 flex justify-center px-4 z-30 pointer-events-none">
+                <button
+                  onClick={() => setMostrarResumoBalcao(true)}
+                  style={{ backgroundColor: themeColors.secondary }}
+                  className="pointer-events-auto text-white rounded-full shadow-xl px-6 py-3.5 flex items-center gap-2 active:scale-95 transition-all"
+                >
+                  <ShoppingCart size={18}/>
+                  <span className="font-black text-xs uppercase">Ver pedido · {qtdItensBalcao} {qtdItensBalcao === 1 ? 'item' : 'itens'} · R$ {totalBalcao.toFixed(2)}</span>
+                </button>
+              </div>
+            )}
+
+            {renderModalDetalheProduto('balcao')}
+
+            {mostrarResumoBalcao && (
+              <div className="fixed inset-0 bg-black/50 z-[105] flex items-end sm:items-center justify-center" onClick={() => setMostrarResumoBalcao(false)}>
+                <div className="bg-white rounded-t-[35px] sm:rounded-[35px] w-full max-w-md max-h-[92vh] overflow-y-auto p-5 space-y-4" onClick={e => e.stopPropagation()}>
+                  <div className="flex items-center justify-between">
+                    <h3 style={{ color: themeColors.primary }} className="font-black uppercase text-xs tracking-widest">🛒 Pedido do Balcão</h3>
+                    <button onClick={() => setMostrarResumoBalcao(false)} className="text-slate-400 p-1"><X size={20}/></button>
+                  </div>
+
+                  {carrinhoBalcao.length === 0 && <p className="text-center text-xs text-slate-400 py-6">Nenhum item no pedido.</p>}
+
+                  <div className="space-y-2">
+                    {carrinhoBalcao.map(item => (
+                      <div key={item.itemId} className="bg-slate-50 border rounded-2xl p-3">
+                        <div className="flex justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="font-bold text-slate-800 text-xs break-words">{item.nome}</p>
+                            {item.detalhe && <p className="text-[10px] text-slate-400 mt-0.5 break-words">{item.detalhe}</p>}
+                          </div>
+                          <button onClick={() => removerDoBalcao(item.itemId)} className="text-red-300 shrink-0 self-start"><Trash2 size={15}/></button>
+                        </div>
+                        <div className="flex items-center justify-between mt-2">
+                          <div className="flex items-center gap-3 bg-white rounded-xl px-2 py-1 border">
+                            <button onClick={() => alterarQtdBalcao(item.itemId, -1)} className="font-black text-slate-500 w-6">-</button>
+                            <span className="font-bold text-xs w-5 text-center">{item.qtd}</span>
+                            <button onClick={() => alterarQtdBalcao(item.itemId, 1)} className="font-black w-6" style={{ color: themeColors.primary }}>+</button>
+                          </div>
+                          <span className="font-black text-sm text-slate-700">R$ {(Number(item.precoUnitario) * Number(item.qtd)).toFixed(2)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="flex justify-between items-center border-t pt-3">
+                    <span className="text-[10px] font-black uppercase text-slate-400">Total do pedido</span>
+                    <span style={{ color: themeColors.primary }} className="font-black text-xl">R$ {totalBalcao.toFixed(2)}</span>
+                  </div>
+
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase ml-1 block mb-1">Nome do Kit / Combo (opcional)</label>
+                    <input placeholder="Ex: Kit Dia dos Namorados..." className="w-full p-3.5 bg-slate-50 rounded-xl text-xs font-bold border outline-none focus:border-purple-400" value={nomeKitBalcao} onChange={e => setNomeKitBalcao(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase ml-1 block mb-1">Cliente</label>
+                    <select className="w-full p-3.5 bg-slate-50 rounded-xl text-xs font-bold border outline-none focus:border-purple-400" value={clienteBalcao} onChange={e => setClienteBalcao(e.target.value)}>
+                      <option value="">👤 Selecionar Cliente...</option>
+                      {clientes.map(c => <option key={c.id} value={c.id}>{c.nome}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ color: themeColors.secondary }} className="text-[10px] font-bold uppercase ml-1 block mb-1">Prazo de Entrega</label>
+                    <input type="date" className="w-full p-3.5 bg-slate-50 rounded-xl text-xs font-bold border outline-none focus:border-purple-400 block" value={prazoBalcao} onChange={e => setPrazoBalcao(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-400 uppercase ml-1 block mb-1">Observações (opcional)</label>
+                    <textarea placeholder="Ex: Sinal de 50% para iniciar a produção. Restante na entrega." className="w-full p-3.5 bg-slate-50 rounded-xl text-xs font-medium border outline-none focus:border-purple-400 resize-none h-16" value={obsBalcao} onChange={e => setObsBalcao(e.target.value)} />
+                  </div>
+
+                  <div className="flex gap-3 pt-1">
+                    <button onClick={() => setMostrarResumoBalcao(false)} className="flex-1 bg-slate-100 text-slate-600 font-black text-[11px] uppercase py-3.5 rounded-2xl">Continuar escolhendo</button>
+                    <button
+                      disabled={!!salvando.balcao}
+                      onClick={lancarVendaBalcaoInterno}
+                      style={{ backgroundColor: themeColors.secondary, opacity: salvando.balcao ? 0.6 : 1 }}
+                      className="flex-1 text-white font-black text-[11px] uppercase py-3.5 rounded-2xl active:scale-95 transition-all"
+                    >{salvando.balcao ? 'Lançando...' : 'Lançar no Histórico 🚀'}</button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
